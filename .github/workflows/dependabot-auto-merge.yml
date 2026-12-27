@@ -1,0 +1,186 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+# pull_request_target runs from the default branch, so GITHUB_TOKEN can write
+# on Dependabot PRs. Do not check out PR head code in this workflow.
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  merge:
+    name: Auto-merge Dependabot PR
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Leave major updates for manual review
+        if: >-
+          steps.metadata.outputs.update-type != 'version-update:semver-minor'
+          && steps.metadata.outputs.update-type != 'version-update:semver-patch'
+        run: |
+          echo "Skipping auto-merge for update-type=${{ steps.metadata.outputs.update-type }}."
+          echo "Major (and other non-minor/patch) Dependabot PRs stay manual."
+
+      - name: Wait for CI checks
+        if: >-
+          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+          || steps.metadata.outputs.update-type == 'version-update:semver-patch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          # Check run name is this job's name; exclude it so we never wait on ourselves.
+          SELF_CHECK: Auto-merge Dependabot PR
+        run: |
+          set -euo pipefail
+
+          # Keep in sync with the job names in .github/workflows/ci.yml.
+          required_checks=(
+            "Lint & Format (ruff)"
+            "Type Check (ty)"
+            "Tests (pytest 3.10)"
+            "Tests (pytest 3.11)"
+            "Tests (pytest 3.12)"
+            "Tests (pytest 3.13)"
+          )
+
+          timeout_seconds=1200
+          interval_seconds=15
+          deadline=$((SECONDS + timeout_seconds))
+
+          is_success_conclusion() {
+            case "$1" in
+              success|skipped|neutral) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+
+          while true; do
+            if (( SECONDS >= deadline )); then
+              echo "::error::Timed out waiting for CI checks on ${SHA}."
+              exit 1
+            fi
+
+            current_sha="$(gh pr view "$PR_URL" --json headRefOid --jq .headRefOid)"
+            if [ "$current_sha" != "$SHA" ]; then
+              echo "PR head moved from ${SHA} to ${current_sha}; skipping this run."
+              exit 0
+            fi
+
+            pending=0
+            failed=0
+            seen_required=0
+
+            declare -A present=()
+
+            check_runs="$(
+              gh api --paginate \
+                "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?filter=latest&per_page=100" \
+                --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv'
+            )"
+            while IFS=$'\t' read -r name status conclusion; do
+              [ -z "${name}" ] && continue
+              if [ "$name" = "$SELF_CHECK" ]; then
+                continue
+              fi
+              present["$name"]=1
+              if [ "$status" != "completed" ]; then
+                echo "Waiting: check '${name}' is ${status}."
+                pending=1
+                continue
+              fi
+              if ! is_success_conclusion "$conclusion"; then
+                echo "::error::Check '${name}' concluded '${conclusion}'."
+                failed=1
+              fi
+            done <<< "$check_runs"
+
+            # Combined status is "pending" when a commit has no statuses at all,
+            # so only inspect the statuses array.
+            statuses="$(
+              gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/status?per_page=100" \
+                --jq '.statuses[] | [.context, .state] | @tsv'
+            )"
+            while IFS=$'\t' read -r context state; do
+              [ -z "${context}" ] && continue
+              if [ "$context" = "$SELF_CHECK" ]; then
+                continue
+              fi
+              case "$state" in
+                success) ;;
+                pending)
+                  echo "Waiting: status '${context}' is pending."
+                  pending=1
+                  ;;
+                *)
+                  echo "::error::Status '${context}' is '${state}'."
+                  failed=1
+                  ;;
+              esac
+            done <<< "$statuses"
+
+            if (( failed )); then
+              exit 1
+            fi
+
+            missing=0
+            for required in "${required_checks[@]}"; do
+              if [ -z "${present[$required]:-}" ]; then
+                echo "Waiting: CI check '${required}' has not appeared yet."
+                missing=1
+              fi
+            done
+            if (( missing == 0 )); then
+              seen_required=1
+            fi
+
+            if (( seen_required && pending == 0 )); then
+              echo "CI checks passed on ${SHA}."
+              break
+            fi
+
+            sleep "$interval_seconds"
+          done
+
+      - name: Squash-merge
+        if: >-
+          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+          || steps.metadata.outputs.update-type == 'version-update:semver-patch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          state="$(gh pr view "$PR_URL" --json state,headRefOid --jq '[.state, .headRefOid] | @tsv')"
+          pr_state="${state%%$'\t'*}"
+          current_sha="${state#*$'\t'}"
+
+          if [ "$pr_state" != "OPEN" ]; then
+            echo "PR is ${pr_state}; nothing to merge."
+            exit 0
+          fi
+          if [ "$current_sha" != "$SHA" ]; then
+            echo "PR head moved from ${SHA} to ${current_sha}; skipping merge."
+            exit 0
+          fi
+
+          # master has no required status checks, so --auto would merge immediately.
+          gh pr merge --squash "$PR_URL"
