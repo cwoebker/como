@@ -56,8 +56,14 @@ jobs:
           # Keep in sync with the job names in ci.yml.
           required_checks=$'Lint & Format (ruff)\nType Check (ty)\nTests (pytest 3.11)\nTests (pytest 3.12)\nTests (pytest 3.13)\nTests (pytest 3.14)\nTests (pytest 3.15)'
           timeout_seconds=1200
-          interval_seconds=15
+          interval_seconds=10
+          initial_wait_seconds=10
+          grace_seconds=10
           started=$SECONDS
+          saw_green=false
+
+          echo "Waiting ${initial_wait_seconds}s for CI checks to register on ${SHA}"
+          sleep "$initial_wait_seconds"
 
           while :; do
             elapsed=$((SECONDS - started))
@@ -87,6 +93,7 @@ jobs:
                 exit 1
               fi
               echo "Waiting for CI checks to appear (${elapsed}s): ${missing}"
+              saw_green=false
               sleep "$interval_seconds"
               continue
             fi
@@ -99,6 +106,7 @@ jobs:
                 exit 1
               fi
               echo "$(jq 'length' <<<"$pending") check(s) still running (${elapsed}s elapsed)"
+              saw_green=false
               sleep "$interval_seconds"
               continue
             fi
@@ -127,6 +135,7 @@ jobs:
                   exit 1
                 fi
                 echo "Commit statuses still pending (${elapsed}s elapsed)"
+                saw_green=false
                 sleep "$interval_seconds"
                 continue
               fi
@@ -137,6 +146,15 @@ jobs:
                 jq -r '.[] | "- \(.context): \(.state)"' <<<"$failed_statuses"
                 exit 1
               fi
+            fi
+
+            # Re-poll once after a short grace period so late check runs can
+            # register before merging. Reset if anything is pending again.
+            if [ "$saw_green" != true ]; then
+              saw_green=true
+              echo "All CI checks on ${SHA} succeeded; waiting ${grace_seconds}s for any late check runs."
+              sleep "$grace_seconds"
+              continue
             fi
 
             echo "All CI checks on ${SHA} succeeded."
@@ -151,6 +169,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
           current="$(gh pr view "$PR_URL" --json headRefOid --jq .headRefOid)"
@@ -158,6 +178,41 @@ jobs:
             echo "PR head moved ${SHA} -> ${current}; leaving the merge to the newer run."
             exit 0
           fi
+          state="$(gh pr view "$PR_URL" --json state --jq .state)"
+          if [ "$state" != "OPEN" ]; then
+            echo "PR is ${state}; nothing to merge."
+            exit 0
+          fi
           # Direct merge: master has no required status checks, so --auto would
           # merge immediately without waiting for CI.
           gh pr merge --squash "$PR_URL"
+
+          # GITHUB_TOKEN merges do not trigger "Automatically delete head
+          # branches". Delete only this Dependabot PR's head ref. A missing
+          # branch (404/422) is success; skip deletion if merge was skipped.
+          case "$HEAD_REF" in
+            dependabot/*) ;;
+            *)
+              echo "::error::Refusing to delete unexpected head branch: ${HEAD_REF}"
+              exit 1
+              ;;
+          esac
+          live_ref="$(gh pr view "$PR_URL" --json headRefName --jq .headRefName)"
+          if [ "$live_ref" != "$HEAD_REF" ]; then
+            echo "::error::PR head ref changed ${HEAD_REF} -> ${live_ref}; not deleting."
+            exit 1
+          fi
+          merged_state="$(gh pr view "$PR_URL" --json state --jq .state)"
+          if [ "$merged_state" != "MERGED" ]; then
+            echo "::error::PR is ${merged_state} after merge; not deleting ${HEAD_REF}."
+            exit 1
+          fi
+          if delete_output="$(gh api -X DELETE "repos/${REPO}/git/refs/heads/${HEAD_REF}" 2>&1)"; then
+            echo "Deleted head branch ${HEAD_REF}."
+          elif grep -Eq 'HTTP 404|HTTP 422|Reference does not exist' <<<"$delete_output"; then
+            echo "Head branch ${HEAD_REF} is already gone."
+          else
+            echo "::error::Failed to delete head branch ${HEAD_REF}:"
+            echo "$delete_output"
+            exit 1
+          fi
