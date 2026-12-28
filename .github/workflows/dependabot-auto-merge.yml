@@ -101,7 +101,7 @@ jobs:
           grace_seconds=10
 
           # Keep in sync with the job names in ci.yml.
-          required_checks=$'Lint & Format (ruff)\nType Check (ty)\nTests (pytest 3.11)\nTests (pytest 3.12)\nTests (pytest 3.13)\nTests (pytest 3.14)\nTests (pytest 3.15)'
+          required_checks=$'ruff\nty\npytest (3.11)\npytest (3.12)\npytest (3.13)\npytest (3.14)\npytest (3.15)'
 
           is_self_check() {
             local name="$1"
@@ -187,7 +187,7 @@ jobs:
             # ci.yml has registered, and treat a commit with no statuses as ready.
             if [ -n "${missing}" ] || [ "${pending}" -gt 0 ]; then
               stable_since=""
-              echo "Checks not ready yet (missing=${missing:-none}, pending=${pending}). Sleeping ${poll_seconds}s."
+              echo "Checks not ready yet (seen=${seen}, missing=${missing:-none}, pending=${pending}). Sleeping ${poll_seconds}s."
               sleep "${poll_seconds}"
               continue
             fi
