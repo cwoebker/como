@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -38,7 +38,7 @@ def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _ago(days: int) -> str:
     """Timestamp `days` in the past, so --since tests never go stale."""
-    ts = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    ts = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days)
     return ts.strftime("%Y-%m-%dT%H:%M:%S")
 
 
