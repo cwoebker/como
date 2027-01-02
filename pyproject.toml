@@ -6,7 +6,7 @@ authors = [{ name = "cwoebker" }]
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 keywords = ["cli", "battery", "health", "macos", "linux", "sqlite"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -17,10 +17,11 @@ classifiers = [
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Topic :: System :: Hardware",
     "Topic :: System :: Monitoring",
@@ -79,7 +80,7 @@ skip_covered = false
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 88
 
 [tool.ruff.lint]
@@ -92,4 +93,4 @@ known-first-party = ["como"]
 include = ["como", "tests"]
 
 [tool.ty.environment]
-python-version = "3.10"
+python-version = "3.11"

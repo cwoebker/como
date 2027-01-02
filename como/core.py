@@ -13,7 +13,7 @@ import subprocess
 import sys
 import zlib
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from rich.console import Console
@@ -139,7 +139,7 @@ def _get_db() -> sqlite3.Connection:
 
 def cmd_save() -> None:
     bat = get_battery()
-    time_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    time_str = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
     conn = _get_db()
     try:
         cur = conn.execute(
@@ -222,7 +222,7 @@ def _parse_since(s: str) -> datetime:
         raise ComoError(f"Invalid --since value {s!r}. Use e.g. 30d, 4w, 6m, 1y.")
     n, unit = int(m.group(1)), m.group(2)
     days = {"d": n, "w": n * 7, "m": n * 30, "y": n * 365}[unit]
-    return datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    return datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days)
 
 
 def cmd_data(since: str | None = None) -> None:
@@ -260,7 +260,7 @@ def cmd_data(since: str | None = None) -> None:
     console.print(f"  Last save:  {rows[-1]['time']}")
 
     first = datetime.strptime(str(rows[0]["time"]), "%Y-%m-%dT%H:%M:%S")
-    delta = datetime.now(timezone.utc).replace(tzinfo=None) - first
+    delta = datetime.now(UTC).replace(tzinfo=None) - first
     console.print(f"  Age:        {delta.days} days")
 
     capacities = [int(row["capacity"]) for row in rows]

@@ -6,7 +6,7 @@ import json
 import sqlite3
 import zlib
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -62,7 +62,7 @@ def captured_console(monkeypatch: pytest.MonkeyPatch) -> StringIO:
 
 def _ago(days: int) -> str:
     """Timestamp `days` in the past, so --since tests never go stale."""
-    ts = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    ts = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days)
     return ts.strftime("%Y-%m-%dT%H:%M:%S")
 
 
@@ -439,25 +439,25 @@ def test_cmd_info_single_battery(captured_console: StringIO) -> None:
 
 def test_parse_since_days() -> None:
     result = _parse_since("30d")
-    expected = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=30)
+    expected = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=30)
     assert abs((result - expected).total_seconds()) < 1
 
 
 def test_parse_since_weeks() -> None:
     result = _parse_since("4w")
-    expected = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=28)
+    expected = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=28)
     assert abs((result - expected).total_seconds()) < 1
 
 
 def test_parse_since_months() -> None:
     result = _parse_since("6m")
-    expected = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=180)
+    expected = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=180)
     assert abs((result - expected).total_seconds()) < 1
 
 
 def test_parse_since_years() -> None:
     result = _parse_since("1y")
-    expected = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=365)
+    expected = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=365)
     assert abs((result - expected).total_seconds()) < 1
 
 
